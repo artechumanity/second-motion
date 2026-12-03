@@ -1,0 +1,390 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+  <title>Second Motion — VR Gallery</title>
+  <meta name="description" content="A room-scale VR walkthrough of the Second Motion gallery, for the Meta Quest 3 and other WebXR headsets.">
+  <style>
+    html, body { margin: 0; height: 100%; overflow: hidden; background: #0c0b0a; }
+    canvas { display: block; touch-action: none; }
+    #hud { position: fixed; left: 16px; top: 16px; z-index: 5; font: 500 13px/1.5 -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+      color: #f2efe9; background: rgba(12, 11, 10, .55); backdrop-filter: blur(6px); padding: 10px 14px; border-radius: 10px; max-width: 320px; }
+    #hud b { color: #ff7a5c; }
+    #hud.hidden { display: none; }
+    #err { position: fixed; left: 16px; bottom: 16px; z-index: 6; font: 500 12px/1.5 monospace; color: #fff; background: #a3261c;
+      padding: 10px 14px; border-radius: 10px; max-width: 70vw; display: none; white-space: pre-wrap; }
+    /* three.js's VRButton inserts its own fixed-position button; just nudge it visually in line with the HUD */
+    #VRButton { background: rgba(12, 11, 10, .75) !important; }
+  </style>
+</head>
+<body>
+  <div id="hud">
+    <b>Second Motion — VR gallery (prototype)</b><br>
+    Desktop: drag to look, WASD to walk, click a work to play it.<br>
+    Quest 3: tap Enter VR below, thumbstick to walk, trigger to play a work.
+  </div>
+  <pre id="err"></pre>
+
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+      }
+    }
+  </script>
+  <script type="module">
+    import * as THREE from 'three';
+    import { VRButton } from 'three/addons/webxr/VRButton.js';
+
+    // Surface anything that goes wrong on-page too, since a headset has no devtools console open.
+    const errEl = document.getElementById('err');
+    addEventListener('error', (e) => { errEl.style.display = 'block'; errEl.textContent = String(e.error?.stack || e.message); });
+
+    // ---- Room, in real feet, converted to three.js metres (1 unit = 1 metre) ----
+    const FT = 0.3048;
+    const ROOM_LEN = 72 * FT;          // east(entrance)-west length
+    const ROOM_DEPTH = 28 * FT;        // south(title wall)-north depth
+    const EAVE_H = 9 * FT;             // side-wall height
+    const RIDGE_H = EAVE_H + (ROOM_DEPTH / 2);   // 12:12 pitch: rise == half the depth
+    const LOBBY_DEPTH = 14 * FT;       // skylit zone, measured in from the entrance wall
+    const hx = ROOM_LEN / 2, hz = ROOM_DEPTH / 2;
+
+    const COLOR = { paper: 0xf2efe9, paper2: 0xe8e4dc, ink: 0x141312, accent: 0xe0452f, floor: 0xd8d4cc, glass: 0xcfe0e0 };
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x0c0b0a);
+    scene.fog = new THREE.Fog(0x0c0b0a, 18, 34);
+
+    const camera = new THREE.PerspectiveCamera(60, innerWidth / innerHeight, 0.05, 100);
+    // The rig is what actually moves; the XR camera inside it is driven by the headset.
+    const rig = new THREE.Group();
+    rig.add(camera);
+    rig.position.set(hx - 1.6, 1.65, 0);   // just inside the entrance, eye height for the desktop fallback
+    camera.rotation.y = Math.PI / 2;       // facing west, into the room
+    scene.add(rig);
+
+    const renderer = new THREE.WebGLRenderer({ antialias: true });
+    renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+    renderer.setSize(innerWidth, innerHeight);
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.1;
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
+    renderer.xr.enabled = true;
+    document.body.appendChild(renderer.domElement);
+    document.body.appendChild(VRButton.createButton(renderer));
+
+    // ---- Light: one soft daylight key (through the skylight), a dim fill so the far side isn't black ----
+    // three.js r160 uses physically-based (photometric) light units, so these read much higher than the
+    // pre-r155 "0-2 range" intuition would suggest.
+    scene.add(new THREE.HemisphereLight(0xf7f3ec, 0x3a3835, 2.2));
+    const sun = new THREE.DirectionalLight(0xfff6e8, 4.5);
+    sun.position.set(hx - LOBBY_DEPTH / 2, RIDGE_H + 2, 0);
+    sun.target.position.set(hx - LOBBY_DEPTH / 2, 0, 0);
+    sun.castShadow = true;
+    sun.shadow.mapSize.set(1024, 1024);
+    sun.shadow.camera.left = -hx; sun.shadow.camera.right = hx;
+    sun.shadow.camera.top = hz; sun.shadow.camera.bottom = -hz;
+    sun.shadow.camera.far = RIDGE_H + 10;
+    scene.add(sun, sun.target);
+
+    // ---- Shell: floor, four walls, a 12:12 gable roof with a glazed skylight over the lobby ----
+    const floorMat = new THREE.MeshStandardMaterial({ color: COLOR.floor, roughness: 0.95, metalness: 0 });
+    const floor = new THREE.Mesh(new THREE.PlaneGeometry(ROOM_LEN, ROOM_DEPTH), floorMat);
+    floor.rotation.x = -Math.PI / 2;
+    floor.receiveShadow = true;
+    scene.add(floor);
+
+    const wallMat = new THREE.MeshStandardMaterial({ color: COLOR.paper, roughness: 0.92, side: THREE.DoubleSide });
+    function wall(w, h, x, z, ry = 0) {
+      const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), wallMat);
+      m.position.set(x, h / 2, z);
+      m.rotation.y = ry;
+      m.receiveShadow = true;
+      scene.add(m);
+      return m;
+    }
+    wall(ROOM_LEN, EAVE_H, 0, hz, Math.PI);          // south wall (title + 3 works) — faces north, into the room
+    wall(ROOM_LEN, EAVE_H, 0, -hz, 0);               // north wall (6 works)
+    wall(ROOM_DEPTH, EAVE_H, -hx, 0, Math.PI / 2);   // west wall (2 works)
+    // East wall, split around a centred entrance doorway
+    const doorW = 2.0, doorH = 2.3;
+    {
+      const sideW = (ROOM_DEPTH - doorW) / 2;
+      const left = new THREE.Mesh(new THREE.PlaneGeometry(sideW, EAVE_H), wallMat);
+      left.position.set(hx, EAVE_H / 2, -hz + sideW / 2); left.rotation.y = -Math.PI / 2; left.receiveShadow = true; scene.add(left);
+      const right = new THREE.Mesh(new THREE.PlaneGeometry(sideW, EAVE_H), wallMat);
+      right.position.set(hx, EAVE_H / 2, hz - sideW / 2); right.rotation.y = -Math.PI / 2; right.receiveShadow = true; scene.add(right);
+      const lintel = new THREE.Mesh(new THREE.PlaneGeometry(doorW, EAVE_H - doorH), wallMat);
+      lintel.position.set(hx, doorH + (EAVE_H - doorH) / 2, 0); lintel.rotation.y = -Math.PI / 2; scene.add(lintel);
+    }
+
+    // Roof: two slopes from eave to ridge, built from explicit corners (eave at z=±hz/height EAVE_H, ridge at
+    // z=0/height RIDGE_H) rather than a rotated plane, so the geometry is easy to check by eye and by eval.
+    // The south slope has its eastern (entrance-side) stretch replaced with lighter glazing, for the skylight.
+    function roofSegment(x0, x1, zEdge, material) {
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array([
+        x0, EAVE_H, zEdge, x1, EAVE_H, zEdge, x1, RIDGE_H, 0, x0, RIDGE_H, 0,
+      ]), 3));
+      geo.setAttribute('uv', new THREE.BufferAttribute(new Float32Array([0, 0, 1, 0, 1, 1, 0, 1]), 2));
+      geo.setIndex([0, 1, 2, 0, 2, 3]);
+      geo.computeVertexNormals();
+      const mesh = new THREE.Mesh(geo, material);
+      mesh.receiveShadow = true;
+      scene.add(mesh);
+      return mesh;
+    }
+    function roofSlope(zEdge, matList) {
+      let x = -hx;
+      for (const seg of matList) { roofSegment(x, x + seg.len, zEdge, seg.material); x += seg.len; }
+    }
+    const roofMat = new THREE.MeshStandardMaterial({ color: COLOR.paper2, roughness: 0.9, side: THREE.DoubleSide });
+    const skyMat = new THREE.MeshStandardMaterial({ color: COLOR.glass, roughness: 0.15, metalness: 0.1, transparent: true, opacity: 0.55,
+      emissive: 0xfff6e0, emissiveIntensity: 0.4, side: THREE.DoubleSide });
+    roofSlope(hz, [{ len: ROOM_LEN - LOBBY_DEPTH, material: roofMat }, { len: LOBBY_DEPTH, material: skyMat }]);
+    roofSlope(-hz, [{ len: ROOM_LEN - LOBBY_DEPTH, material: roofMat }, { len: LOBBY_DEPTH, material: skyMat }]);
+
+    // Gable end caps: the triangle of wall between the eave and the ridge, at each short end, so the
+    // roof doesn't leave the two ends open to the void.
+    function gableCap(x) {
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array([
+        x, EAVE_H, -hz, x, EAVE_H, hz, x, RIDGE_H, 0,
+      ]), 3));
+      geo.setIndex([0, 1, 2]);
+      geo.computeVertexNormals();
+      const mesh = new THREE.Mesh(geo, wallMat);
+      mesh.receiveShadow = true;
+      scene.add(mesh);
+    }
+    gableCap(-hx);
+    gableCap(hx);
+
+    // Skylight mullions: a light grid over the glazed patch, purely visual
+    {
+      const grid = new THREE.Group();
+      const lineMat = new THREE.LineBasicMaterial({ color: 0x6f9a98, transparent: true, opacity: 0.6 });
+      for (let i = 1; i < 4; i++) {
+        const gx = hx - (LOBBY_DEPTH * i) / 4;
+        const pts = [new THREE.Vector3(gx, EAVE_H, -hz), new THREE.Vector3(gx, RIDGE_H, 0), new THREE.Vector3(gx, EAVE_H, hz)];
+        grid.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), lineMat));
+      }
+      scene.add(grid);
+    }
+
+    // ---- Canvas-texture helper, for the title wordmark and the "placeholder" tag ----
+    function textTexture(draw, w = 1024, h = 256) {
+      const c = document.createElement('canvas'); c.width = w; c.height = h;
+      const ctx = c.getContext('2d');
+      draw(ctx, w, h);
+      const tex = new THREE.CanvasTexture(c);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      return tex;
+    }
+    function titlePanel() {
+      const tex = textTexture((ctx, w, h) => {
+        ctx.fillStyle = '#f2efe9'; ctx.fillRect(0, 0, w, h);
+        ctx.textBaseline = 'alphabetic';
+        ctx.font = '800 150px Arial, sans-serif';
+        ctx.fillStyle = '#141312'; ctx.fillText('2econd', 24, 150);
+        ctx.fillStyle = '#e0452f'; ctx.fillText('Motion', 24, 290 > h ? h - 20 : 230);
+        ctx.fillStyle = 'rgba(20,19,18,.4)';
+        ctx.font = '400 28px Arial, sans-serif';
+        ctx.fillText('Eleven drawings from Communication 101', 26, h - 18);
+      }, 1024, 300);
+      const mesh = new THREE.Mesh(new THREE.PlaneGeometry(3.2, 0.94), new THREE.MeshStandardMaterial({ map: tex, roughness: 0.9 }));
+      return mesh;
+    }
+    const title = titlePanel();
+    title.position.set(hx - LOBBY_DEPTH - 2.3, 1.9, hz - 0.02);
+    title.rotation.y = Math.PI;
+    scene.add(title);
+
+    // ---- Works: photo by default, swaps to playing video (+ its audio description) when selected ----
+    const WORK_SIZE = 4 * FT;   // 4'x4'
+    const WORKS = [
+      { id: 'wonder', title: 'Wonder' }, { id: 'ovary', title: 'Ovary' }, { id: 'girl', title: 'Girl' },      // south wall
+      { id: 'stamp', title: 'Stamp' }, { id: 'hills', title: 'Hills' },                                       // west wall
+      { id: 'oops', title: 'Oops' }, { id: 'hand', title: 'Hand' }, { id: 'freeart', title: 'Free Art' },     // north wall
+      { id: 'dress', title: 'Dress' }, { id: 'tinman', title: 'Tin Man' }, { id: 'crown', title: 'Crown' },
+    ];
+    const loader = new THREE.TextureLoader();
+    const selectable = [];
+    let playing = null;   // the one work currently playing video+audio, so only one plays at a time
+
+    function workPanel(w) {
+      const tex = loader.load(`img/drawings/${w.id}.jpg`);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      const mat = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.85 });
+      const mesh = new THREE.Mesh(new THREE.PlaneGeometry(WORK_SIZE, WORK_SIZE), mat);
+      mesh.castShadow = true;
+      mesh.userData.work = w;
+      w.mesh = mesh; w.mat = mat; w.photoTex = tex;
+      selectable.push(mesh);
+      return mesh;
+    }
+    function placeOnWall(w, x, z, ry, y = EAVE_H / 2) {
+      const p = workPanel(w);
+      const standoff = 0.02;   // nudged off the wall along its own inward normal, so it doesn't z-fight with it
+      p.position.set(x + Math.sin(ry) * standoff, y, z + Math.cos(ry) * standoff);
+      p.rotation.y = ry;
+      scene.add(p);
+    }
+    // south wall (z = +hz, faces -z into the room): 3 works, west of the title
+    const southXs = [hx - LOBBY_DEPTH - 5.6, hx - LOBBY_DEPTH - 9.3, hx - LOBBY_DEPTH - 13.0];
+    ['wonder', 'ovary', 'girl'].forEach((id, i) => placeOnWall(WORKS.find((w) => w.id === id), southXs[i], hz, Math.PI));
+    // west wall (x = -hx, faces +x): 2 works
+    const westZs = [-1.6, 1.9];
+    ['stamp', 'hills'].forEach((id, i) => placeOnWall(WORKS.find((w) => w.id === id), -hx, westZs[i], Math.PI / 2));
+    // north wall (z = -hz, faces +z): 6 works
+    const northXs = [-9.4, -5.6, -1.8, 2.0, 5.8, 9.6];
+    ['oops', 'hand', 'freeart', 'dress', 'tinman', 'crown'].forEach((id, i) => placeOnWall(WORKS.find((w) => w.id === id), northXs[i], -hz, 0));
+
+    function stopPlaying() {
+      if (!playing) return;
+      playing.video?.pause();
+      playing.audio?.pause();
+      playing.mat.map = playing.photoTex;
+      playing.mat.needsUpdate = true;
+      playing = null;
+    }
+    function playWork(w) {
+      if (playing === w) { stopPlaying(); return; }
+      stopPlaying();
+      if (!w.video) {
+        w.video = document.createElement('video');
+        w.video.src = `media/${w.id}.mp4`; w.video.loop = true; w.video.muted = false; w.video.playsInline = true; w.video.crossOrigin = 'anonymous';
+        w.videoTex = new THREE.VideoTexture(w.video);
+        w.videoTex.colorSpace = THREE.SRGBColorSpace;
+      }
+      if (!w.audio) { w.audio = new Audio(`audio/${w.id}.m4a`); }
+      w.video.currentTime = 0; w.video.play().catch(() => {});
+      w.audio.currentTime = 0; w.audio.play().catch(() => {});
+      w.mat.map = w.videoTex; w.mat.needsUpdate = true;
+      playing = w;
+    }
+
+    // ---- Island wall + sculpture, turned to face the entrance ----
+    const ISLAND_THICK = 0.25, SCULPT_GAP = 0.25, SCULPT_THICK = 0.2, SCULPT_BASE_H = 0.9;
+    const islandMat = new THREE.MeshStandardMaterial({ color: COLOR.paper2, roughness: 0.9 });
+    const island = new THREE.Mesh(new THREE.BoxGeometry(ISLAND_THICK, 9 * FT, 7 * FT), islandMat);
+    island.position.set(0, (9 * FT) / 2, 0);
+    island.castShadow = true; island.receiveShadow = true;
+    scene.add(island);
+
+    const sculptX = ISLAND_THICK / 2 + SCULPT_GAP + SCULPT_THICK / 2;   // held proud of the island's east face
+    const sculptMat = new THREE.MeshStandardMaterial({ color: COLOR.accent, roughness: 0.6, metalness: 0.2, emissive: 0x3a0f08, emissiveIntensity: 0.3 });
+    const sculpture = new THREE.Mesh(new THREE.BoxGeometry(SCULPT_THICK, 5 * FT, 4 * FT), sculptMat);
+    sculpture.position.set(sculptX, SCULPT_BASE_H + (5 * FT) / 2, 0);
+    sculpture.castShadow = true;
+    scene.add(sculpture);
+
+    const placeholderTag = new THREE.Mesh(new THREE.PlaneGeometry(1.6, 0.3),
+      new THREE.MeshBasicMaterial({ map: textTexture((ctx, w, h) => {
+        ctx.fillStyle = 'rgba(20,19,18,.82)'; ctx.fillRect(0, 0, w, h);
+        ctx.fillStyle = '#f2efe9'; ctx.font = '600 44px Arial, sans-serif'; ctx.textBaseline = 'middle';
+        ctx.fillText('sculpture — placeholder box, pending the real model', 20, h / 2);
+      }, 1024, 160), transparent: true }));
+    placeholderTag.position.set(sculptX + SCULPT_THICK / 2 + 0.2, SCULPT_BASE_H + 5 * FT + 0.2, 0);
+    placeholderTag.rotation.y = Math.PI / 2;
+    scene.add(placeholderTag);
+
+    // ---- Interaction: desktop click-to-play + WASD/mouselook; VR controller ray + trigger + thumbstick walk ----
+    const raycaster = new THREE.Raycaster();
+    const pointer = new THREE.Vector2();
+    let hovered = null;
+    function setHover(mesh) {
+      if (hovered === mesh) return;
+      if (hovered) hovered.material.emissive?.setHex(0x000000);
+      hovered = mesh;
+      if (hovered) hovered.material.emissive?.setHex(0x3a2a1a), hovered.material.emissiveIntensity = 0.25;
+    }
+
+    renderer.domElement.addEventListener('click', () => {
+      raycaster.setFromCamera(pointer, camera);
+      const hit = raycaster.intersectObjects(selectable)[0];
+      if (hit) playWork(hit.object.userData.work);
+      else if (!renderer.xr.isPresenting) renderer.domElement.requestPointerLock?.();
+    });
+    addEventListener('mousemove', (e) => {
+      pointer.x = (e.clientX / innerWidth) * 2 - 1;
+      pointer.y = -(e.clientY / innerHeight) * 2 + 1;
+      if (document.pointerLockElement === renderer.domElement) {
+        camera.rotation.y -= e.movementX * 0.0025;
+        camera.rotation.x = THREE.MathUtils.clamp(camera.rotation.x - e.movementY * 0.0025, -1.2, 1.2);
+      }
+    });
+
+    const keys = new Set();
+    addEventListener('keydown', (e) => keys.add(e.code));
+    addEventListener('keyup', (e) => keys.delete(e.code));
+
+    // VR controllers: a visible ray, trigger-to-select, thumbstick-to-walk (controller 0), snap-turn (controller 1)
+    function makeController(i) {
+      const c = renderer.xr.getController(i);
+      const ray = new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(0, 0, 0), new THREE.Vector3(0, 0, -5)]),
+        new THREE.LineBasicMaterial({ color: COLOR.accent }));
+      c.add(ray);
+      c.addEventListener('selectstart', () => {
+        raycaster.set(c.getWorldPosition(new THREE.Vector3()), c.getWorldDirection(new THREE.Vector3()).negate());
+        const hit = raycaster.intersectObjects(selectable)[0];
+        if (hit) playWork(hit.object.userData.work);
+      });
+      rig.add(c);
+      return c;
+    }
+    const controller0 = makeController(0), controller1 = makeController(1);
+    let snapCooldown = 0;
+
+    const clock = new THREE.Clock();
+    const WALK_SPEED = 1.8;   // m/s, an easy gallery pace
+    function updateLocomotion(dt) {
+      if (renderer.xr.isPresenting) {
+        const session = renderer.xr.getSession();
+        for (const src of session?.inputSources ?? []) {
+          const gp = src.gamepad; if (!gp) continue;
+          const [ax, ay] = gp.axes.length >= 4 ? [gp.axes[2], gp.axes[3]] : gp.axes;
+          if (src.handedness === 'left' && (Math.abs(ax) > 0.15 || Math.abs(ay) > 0.15)) {
+            const dir = new THREE.Vector3(ax, 0, ay).applyQuaternion(camera.getWorldQuaternion(new THREE.Quaternion()));
+            dir.y = 0; dir.normalize();
+            rig.position.addScaledVector(dir, WALK_SPEED * dt);
+          }
+          if (src.handedness === 'right') {
+            snapCooldown -= dt;
+            if (ax > 0.6 && snapCooldown <= 0) { rig.rotation.y -= Math.PI / 4; snapCooldown = 0.35; }
+            else if (ax < -0.6 && snapCooldown <= 0) { rig.rotation.y += Math.PI / 4; snapCooldown = 0.35; }
+          }
+        }
+      } else {
+        const dir = new THREE.Vector3();
+        if (keys.has('KeyW')) dir.z -= 1; if (keys.has('KeyS')) dir.z += 1;
+        if (keys.has('KeyA')) dir.x -= 1; if (keys.has('KeyD')) dir.x += 1;
+        if (dir.lengthSq() > 0) {
+          dir.normalize().applyQuaternion(camera.quaternion); dir.y = 0; dir.normalize();
+          rig.position.addScaledVector(dir, WALK_SPEED * dt);
+        }
+      }
+      // keep inside the room, roughly
+      rig.position.x = THREE.MathUtils.clamp(rig.position.x, -hx + 0.4, hx - 0.4);
+      rig.position.z = THREE.MathUtils.clamp(rig.position.z, -hz + 0.4, hz - 0.4);
+    }
+
+    addEventListener('resize', () => {
+      camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix();
+      renderer.setSize(innerWidth, innerHeight);
+    });
+
+    renderer.setAnimationLoop(() => {
+      const dt = Math.min(clock.getDelta(), 0.1);
+      updateLocomotion(dt);
+      raycaster.setFromCamera(pointer, camera);
+      setHover(renderer.xr.isPresenting ? null : raycaster.intersectObjects(selectable)[0]?.object ?? null);
+      renderer.render(scene, camera);
+    });
+  </script>
+</body>
+</html>

@@ -157,4 +157,39 @@ document.addEventListener('keydown', (e) => {
   }
 });
 window.addEventListener('popstate', () => { if (location.hash === '#story') openStory(false); else closeStory(true); });
+
+// Magnifier: lets visitors see the fine linework and swirly strokes up close. One shared lens,
+// repositioned from the pointer's viewport coordinates each move, so it tracks correctly under the
+// story's own internal scroll without needing to listen for scroll at all.
+{
+  const ZOOM = 2.5;
+  const LENS = matchMedia('(max-width: 600px)').matches ? 120 : 160;
+  const lens = document.createElement('div');
+  lens.className = 'zoomLens';
+  story.appendChild(lens);
+  let active = null;
+
+  function moveLens(img, clientX, clientY) {
+    const r = img.getBoundingClientRect();
+    const x = Math.min(Math.max(clientX - r.left, 0), r.width);
+    const y = Math.min(Math.max(clientY - r.top, 0), r.height);
+    lens.style.width = lens.style.height = `${LENS}px`;
+    lens.style.left = `${clientX - LENS / 2}px`;
+    lens.style.top = `${clientY - LENS / 2}px`;
+    lens.style.backgroundImage = `url(${img.currentSrc || img.src})`;
+    lens.style.backgroundSize = `${r.width * ZOOM}px ${r.height * ZOOM}px`;
+    lens.style.backgroundPosition = `${-(x * ZOOM - LENS / 2)}px ${-(y * ZOOM - LENS / 2)}px`;
+  }
+  function startLens(img, e) { active = img; lens.style.display = 'block'; moveLens(img, e.clientX, e.clientY); }
+  function endLens(img) { if (active === img) { active = null; lens.style.display = 'none'; } }
+
+  story.querySelectorAll('figure img').forEach((img) => {
+    img.addEventListener('pointerenter', (e) => startLens(img, e));
+    img.addEventListener('pointerdown', (e) => { e.preventDefault(); startLens(img, e); });
+    img.addEventListener('pointermove', (e) => { if (active === img) moveLens(img, e.clientX, e.clientY); });
+    img.addEventListener('pointerleave', () => endLens(img));
+    img.addEventListener('pointerup', () => endLens(img));
+    img.addEventListener('pointercancel', () => endLens(img));
+  });
+}
 if (location.hash === '#story') openStory(false);
