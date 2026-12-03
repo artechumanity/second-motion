@@ -157,7 +157,7 @@ a.brand:hover { opacity: .7; }
 .processBody { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); gap: clamp(28px, 4vw, 64px); align-items: start; }
 @media (max-width: 860px) { .processBody { grid-template-columns: 1fr; } }
 .sheet { margin: 0; background: #fff; padding: clamp(12px, 2vw, 24px); border-radius: 14px; box-shadow: 0 0 0 1px var(--line); }
-.sheet img { border-radius: 4px; width: 100%; aspect-ratio: 9 / 8; object-fit: cover; display: block; }
+.sheet img { border-radius: 4px; }
 figcaption { font-size: 14px; color: var(--muted); margin-top: 12px; }
 .processText { display: grid; gap: 0; }
 .stage { border-top: 1px solid var(--line); padding: 20px 0 22px; }
