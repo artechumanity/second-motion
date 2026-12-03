@@ -297,9 +297,9 @@ figcaption { font-size: 14px; color: var(--muted); margin-top: 12px; }
 .story[hidden] { display: none; }
 @keyframes storyIn { from { opacity: 0; transform: translateY(16px); } to { opacity: 1; transform: none; } }
 .storyBar { position: relative; display: flex; align-items: center; gap: 16px; padding: 12px var(--pad); border-bottom: 1px solid var(--line); background: var(--paper); }
-.storyClose { display: inline-flex; align-items: center; gap: 8px; font: 600 15px/1 var(--text); color: var(--ink); background: transparent;
-  border: 1.5px solid var(--ink); border-radius: 999px; padding: 9px 16px; cursor: pointer; }
-.storyClose:hover { background: var(--ink); color: var(--paper); }
+.storyClose { display: inline-flex; align-items: center; gap: 8px; font: 600 15px/1 var(--text); color: #fff; background: var(--accent);
+  border: 1.5px solid var(--accent); border-radius: 999px; padding: 9px 16px; cursor: pointer; }
+.storyClose:hover { background: var(--ink); border-color: var(--ink); color: var(--paper); }
 .storyBarTitle { font: 700 15px/1 var(--display); color: var(--muted); }
 .storyProgress { position: absolute; left: 0; bottom: -1px; height: 3px; width: 0; background: var(--accent); }
 .storyScroll { flex: 1; overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; }
