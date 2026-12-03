@@ -149,9 +149,9 @@ p { margin: 0; }
 @media (max-width: 520px) { .steps { grid-template-columns: 1fr; } .steps .phone { max-width: 280px; } }
 .phone { margin: 0 0 36px; border-radius: 34px; padding: 8px; background: #2a2927; box-shadow: 0 0 0 1px rgba(255, 255, 255, .08), 0 30px 60px -20px rgba(0, 0, 0, .8); }
 .phone img { border-radius: 27px; width: 100%; aspect-ratio: 390 / 844; object-fit: cover; }
-.steps h3 { display: flex; align-items: center; gap: 10px; font-size: 22px; margin-bottom: 8px; }
+.steps h3 { display: flex; align-items: center; gap: 10px; font-size: 22px; margin-bottom: 8px; padding: 0 10px; }
 .steps h3 span { display: inline-grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; background: var(--accent); color: #fff; font: 700 14px/1 var(--text); font-variant-numeric: tabular-nums; }
-.steps p { color: var(--on-night-soft); font-size: 16px; line-height: 24px; }
+.steps p { color: var(--on-night-soft); font-size: 16px; line-height: 24px; padding: 0 10px; }
 
 /* Process */
 .processBody { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); gap: clamp(28px, 4vw, 64px); align-items: start; }
